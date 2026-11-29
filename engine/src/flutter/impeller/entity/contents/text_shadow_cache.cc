@@ -27,12 +27,18 @@ TextShadowCache::TextShadowCacheKey::TextShadowCacheKey(
       fingerprint(p_fingerprint) {}
 
 void TextShadowCache::MarkFrameStart() {
+  if (open_frames_++ > 0) {
+    return;
+  }
   for (auto& entry : entries_) {
     entry.second.used_this_frame = false;
   }
 }
 
 void TextShadowCache::MarkFrameEnd() {
+  if (--open_frames_ > 0) {
+    return;
+  }
   absl::erase_if(entries_,
                  [](const auto& pair) { return !pair.second.used_this_frame; });
 }
