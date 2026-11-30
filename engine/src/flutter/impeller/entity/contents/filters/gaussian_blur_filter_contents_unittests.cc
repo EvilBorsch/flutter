@@ -294,7 +294,7 @@ TEST_P(GaussianBlurFilterContentsTest,
     for (const Rect& local_coverage_hint : local_coverage_hints) {
       Rect coverage_hint = local_coverage_hint.TransformBounds(transform);
       std::optional<Entity> result =
-          contents->GetEntity(*GetContentContext(), entity, coverage_hint);
+          contents->GetEntity(GetContentContext(), entity, coverage_hint);
       ASSERT_TRUE(result.has_value());
       auto texture_contents =
           std::static_pointer_cast<TextureContents>(result->GetContents());
@@ -319,7 +319,7 @@ TEST_P(GaussianBlurFilterContentsTest,
   Entity entity;
   entity.SetTransform(Matrix::MakeTranslation({40, 30, 0}));
   std::optional<Entity> result = contents->GetEntity(
-      *GetContentContext(), entity, Rect::MakeXYWH(42, 32, 20, 20));
+      GetContentContext(), entity, Rect::MakeXYWH(42, 32, 20, 20));
   ASSERT_TRUE(result.has_value());
   auto texture_contents =
       std::static_pointer_cast<TextureContents>(result->GetContents());
