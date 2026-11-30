@@ -18,15 +18,15 @@ using EntityPassTargetTest = EntityPlayground;
 INSTANTIATE_PLAYGROUND_SUITE(EntityPassTargetTest);
 
 TEST_P(EntityPassTargetTest, FirstPassPreservesCallerLoadAction) {
-  auto content_context = GetContentContext();
-  auto render_target = content_context->GetRenderTargetCache()->CreateOffscreen(
-      *content_context->GetContext(), {100, 100}, /*mip_count=*/1);
+  ContentContext& content_context = GetContentContext();
+  auto render_target = content_context.GetRenderTargetCache()->CreateOffscreen(
+      *content_context.GetContext(), {100, 100}, /*mip_count=*/1);
   auto color0 = render_target.GetColorAttachment(0);
   color0.load_action = LoadAction::kLoad;
   render_target.SetColorAttachment(color0, 0u);
 
   EntityPassTarget entity_pass_target(render_target, false, false);
-  InlinePassContext pass_context(*content_context, entity_pass_target);
+  InlinePassContext pass_context(content_context, entity_pass_target);
   const auto& pass = pass_context.GetRenderPass();
 
   ASSERT_TRUE(pass);
@@ -35,9 +35,9 @@ TEST_P(EntityPassTargetTest, FirstPassPreservesCallerLoadAction) {
 }
 
 TEST_P(EntityPassTargetTest, PreservesDepthStencilAcrossInlinePasses) {
-  auto content_context = GetContentContext();
-  auto render_target = content_context->GetRenderTargetCache()->CreateOffscreen(
-      *content_context->GetContext(), {100, 100}, /*mip_count=*/1,
+  ContentContext& content_context = GetContentContext();
+  auto render_target = content_context.GetRenderTargetCache()->CreateOffscreen(
+      *content_context.GetContext(), {100, 100}, /*mip_count=*/1,
       /*label=*/"Persistent Depth Stencil Test",
       RenderTarget::kDefaultColorAttachmentConfig,
       RenderTarget::AttachmentConfig{
@@ -48,7 +48,7 @@ TEST_P(EntityPassTargetTest, PreservesDepthStencilAcrossInlinePasses) {
 
   EntityPassTarget entity_pass_target(render_target, false, false);
   InlinePassContext pass_context(
-      *content_context, entity_pass_target,
+      content_context, entity_pass_target,
       /*preserve_depth_stencil_between_passes=*/true);
 
   const auto& first_pass = pass_context.GetRenderPass();
