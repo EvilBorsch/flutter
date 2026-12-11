@@ -1329,12 +1329,12 @@ void FirstPassDispatcher::drawDisplayList(
     DlScalar opacity) {
   [[maybe_unused]] size_t stack_depth = stack_.size();
   save();
+  Matrix saved_initial_matrix = initial_matrix_;
+  initial_matrix_ = matrix_;
   Paint old_paint = paint_;
   paint_ = Paint{};
   bool old_has_image_filter = has_image_filter_;
   has_image_filter_ = false;
-  Matrix old_initial_matrix = initial_matrix_;
-  initial_matrix_ = matrix_;
 
   if (matrix_.HasPerspective()) {
     display_list->Dispatch(*this);
@@ -1349,9 +1349,9 @@ void FirstPassDispatcher::drawDisplayList(
   }
 
   restore();
+  initial_matrix_ = saved_initial_matrix;
   paint_ = old_paint;
   has_image_filter_ = old_has_image_filter;
-  initial_matrix_ = old_initial_matrix;
   FML_DCHECK(stack_depth == stack_.size());
 }
 
