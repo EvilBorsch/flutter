@@ -68,7 +68,9 @@ AiksContext::SnapshotAttachments& AiksContext::GetSnapshotAttachments() {
 }
 
 void AiksContext::ReleaseSnapshotAttachments() {
-  snapshot_attachments_ = {};
+  if (content_context_) {
+    content_context_->ReleaseSnapshotAttachments();
+  }
 }
 
 }  // namespace impeller

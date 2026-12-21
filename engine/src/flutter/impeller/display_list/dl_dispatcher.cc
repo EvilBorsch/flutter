@@ -1523,7 +1523,7 @@ std::shared_ptr<Texture> DisplayListToTexture(
     // the snapshot itself.
     const bool keep_attachments =
         !capabilities->SupportsImplicitResolvingMSAA();
-    AiksContext::SnapshotAttachments& kept = context.GetSnapshotAttachments();
+    ContentContext::SnapshotAttachments& kept = context.GetSnapshotAttachments();
     const PixelFormat format =
         target_pixel_format.value_or(capabilities->GetDefaultColorFormat());
     if (!keep_attachments ||

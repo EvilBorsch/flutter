@@ -397,6 +397,19 @@ class ContentContext {
     return static_picture_cache_;
   }
 
+  // Multisample attachments kept between picture snapshots so repeated
+  // snapshots do not reallocate large transient MSAA textures every frame.
+  struct SnapshotAttachments {
+    std::shared_ptr<Texture> color;
+    std::shared_ptr<Texture> depth_stencil;
+  };
+
+  SnapshotAttachments& GetSnapshotAttachments() {
+    return snapshot_attachments_;
+  }
+
+  void ReleaseSnapshotAttachments() { snapshot_attachments_ = {}; }
+
  protected:
   // Visible for testing.
   void SetTransientsIndexesBuffer(std::shared_ptr<HostBuffer> host_buffer) {
@@ -478,6 +491,7 @@ class ContentContext {
   uint64_t backdrop_snapshot_cache_access_ = 0u;
   std::optional<Rect> frame_repaint_bounds_;
   StaticPictureCache* static_picture_cache_ = nullptr;
+  SnapshotAttachments snapshot_attachments_;
 
   struct BackdropSnapshotObservation {
     int64_t key;
