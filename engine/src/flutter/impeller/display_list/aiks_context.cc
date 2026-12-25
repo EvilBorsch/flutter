@@ -63,4 +63,10 @@ StaticPictureCache& AiksContext::GetStaticPictureCache() const {
   return *static_picture_cache_;
 }
 
+void AiksContext::ReleaseSnapshotAttachments() {
+  if (content_context_) {
+    content_context_->ReleaseSnapshotAttachments();
+  }
+}
+
 }  // namespace impeller

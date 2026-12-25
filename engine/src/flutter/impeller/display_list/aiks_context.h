@@ -52,6 +52,10 @@ class AiksContext {
 
   StaticPictureCache& GetStaticPictureCache() const;
 
+  /// Drops the kept snapshot attachments (an application that is hidden
+  /// keeps no GPU memory it does not need).
+  void ReleaseSnapshotAttachments();
+
  private:
   std::shared_ptr<Context> context_;
   std::unique_ptr<ContentContext> content_context_;
