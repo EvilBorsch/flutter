@@ -911,6 +911,70 @@ TEST(EmbedderSurfaceVulkanImpellerTest,
   EXPECT_TRUE(kept.empty());
 }
 
+// A full-screen slice of a 3392x2400 panel renders into about 260 MiB of
+// attachments. Two slices that size, as Recents over the home screen, have to
+// find them again on the next frame; a third size drops the oldest.
+TEST(EmbedderSurfaceVulkanImpellerTest,
+     DenialSliceAttachmentsOfALargePanelStayBetweenFrames) {
+  ScopedVmaSizingHook hook(/*advertise_memoryless=*/true);
+  ASSERT_TRUE(hook.context && hook.context->IsValid());
+  std::map<std::tuple<int64_t, int64_t, bool>,
+           EmbedderExternalViewEmbedder::DenialSliceAttachments>
+      kept;
+  const DlISize panel(3392, 2400);
+  const auto idle = fml::TimeDelta::FromSeconds(1);
+  auto now = fml::TimePoint::FromEpochDelta(fml::TimeDelta::FromSeconds(100));
+  const auto render_slice = [&](const DlISize& size) {
+    auto slot =
+        EmbedderExternalViewEmbedder::DenialSelectSliceAttachmentsForTesting(
+            kept, size, panel, /*msaa=*/true, /*reuse_larger_msaa=*/false);
+    impeller::TextureDescriptor desc;
+    desc.storage_mode = impeller::StorageMode::kDeviceTransient;
+    desc.type = impeller::TextureType::kTexture2DMultisample;
+    desc.sample_count = impeller::SampleCount::kCount4;
+    desc.size = impeller::ISize(size.width, size.height);
+    desc.usage = impeller::TextureUsage::kRenderTarget;
+    auto& allocator = *hook.context->GetResourceAllocator();
+    if (!slot.attachments->msaa_color) {
+      desc.format = impeller::PixelFormat::kR8G8B8A8UNormInt;
+      slot.attachments->msaa_color = allocator.CreateTexture(desc);
+    }
+    if (!slot.attachments->depth_stencil) {
+      desc.format = impeller::PixelFormat::kD24UnormS8Uint;
+      slot.attachments->depth_stencil = allocator.CreateTexture(desc);
+    }
+    slot.attachments->last_used = now;
+    return slot.attachments->msaa_color;
+  };
+  const auto begin_frame = [&]() {
+    now = now + fml::TimeDelta::FromMilliseconds(8);
+    EmbedderExternalViewEmbedder::DenialTrimSliceAttachmentsForTesting(
+        kept, now, idle);
+  };
+
+  const DlISize full(3392, 2432);
+  const DlISize most(3392, 2240);
+  const auto full_color = render_slice(full);
+  const auto most_color = render_slice(most);
+  ASSERT_TRUE(full_color && most_color);
+  for (int frame = 0; frame < 3; frame++) {
+    begin_frame();
+    EXPECT_EQ(render_slice(full), full_color);
+    EXPECT_EQ(render_slice(most), most_color);
+  }
+
+  begin_frame();
+  render_slice(most);
+  render_slice(DlISize(3392, 1216));
+  begin_frame();
+  EXPECT_EQ(kept.size(), 2u);
+  EXPECT_FALSE(kept.contains({full.width, full.height, true}));
+
+  now = now + fml::TimeDelta::FromSeconds(2);
+  begin_frame();
+  EXPECT_TRUE(kept.empty());
+}
+
 TEST(EmbedderSurfaceVulkanImpellerTest,
      DirectDrawAnisotropicRRectBlurAndZeroScaleClips) {
   auto host_context = impeller::testing::MockVulkanContextBuilder().Build();
