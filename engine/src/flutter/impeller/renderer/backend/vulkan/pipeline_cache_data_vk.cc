@@ -89,6 +89,13 @@ std::unique_ptr<fml::Mapping> PipelineCacheDataRetrieve(
            "Vulkan context. Ignoring.";
     return nullptr;
   }
+  // The driver trusts the size it is given: past the end of a file that was cut
+  // short it would read outside the mapping.
+  if (on_disk_header.data_size >
+      on_disk_data->GetSize() - sizeof(on_disk_header)) {
+    FML_LOG(WARNING) << "Persisted pipeline cache is cut short. Ignoring.";
+    return nullptr;
+  }
   // Zero sized data is known to cause issues.
   if (on_disk_header.data_size == 0u) {
     return nullptr;

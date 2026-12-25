@@ -173,6 +173,35 @@ TEST(PipelineCacheVKTest, ReadOnlyCachePreservesExistingFile) {
             0);
 }
 
+TEST(PipelineCacheVKTest, TruncatedCacheFileIsIgnored) {
+  fml::ScopedTemporaryDirectory temp_dir;
+  const auto build_context = [&]() {
+    return MockVulkanContextBuilder()
+        .SetSettingsCallback([&](ContextVK::Settings& settings) {
+          settings.cache_directory = fml::OpenDirectory(
+              temp_dir.path().c_str(), false, fml::FilePermission::kReadWrite);
+        })
+        .Build();
+  };
+  CompileDummyPipeline(build_context());
+
+  // Lose the file's last byte: its header now promises more than there is.
+  auto whole = fml::FileMapping::CreateReadOnly(temp_dir.fd(), kCacheFileName);
+  ASSERT_NE(whole, nullptr);
+  const std::vector<uint8_t> cut(whole->GetMapping(),
+                                 whole->GetMapping() + whole->GetSize() - 1);
+  ASSERT_TRUE(
+      fml::WriteAtomically(temp_dir.fd(), kCacheFileName,
+                           fml::NonOwnedMapping(cut.data(), cut.size())));
+
+  auto context = build_context();
+  ASSERT_TRUE(context && context->IsValid());
+  const auto& caps = CapabilitiesVK::Cast(*context->GetCapabilities());
+  EXPECT_EQ(PipelineCacheDataRetrieve(temp_dir.fd(),
+                                      caps.GetPhysicalDeviceProperties()),
+            nullptr);
+}
+
 TEST(PipelineCacheVKTest, InvalidCacheDirectoryDoesNotFailContext) {
   auto context = MockVulkanContextBuilder().Build();
   ASSERT_TRUE(context && context->IsValid());
