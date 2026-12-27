@@ -40,14 +40,15 @@ TEST(EmbedderSurfaceGLImpellerTest, GLES3ContextHasGLES3Shaders) {
   const auto surface = EmbedderSurfaceGLImpeller(
       gl_dispatch_table, /* fbo_reset_after_present */ false,
       /* fbo_zero_is_no_target */ false,
-      /* external_view_embedder */ nullptr);
+      /* external_view_embedder */ nullptr,
+      /* io_task_runner */ nullptr);
 
   const std::shared_ptr<impeller::Context> context =
       surface.CreateImpellerContext();
   const std::shared_ptr<impeller::ShaderLibrary> shaders =
       context->GetShaderLibrary();
   const std::shared_ptr<const impeller::ShaderFunction> func =
-      shaders->GetFunction("imp_line_fragment_main",
+      shaders->GetFunction("imp_uber_sdf_fragment_main",
                            impeller::ShaderStage::kFragment);
   const auto gles_func = impeller::ShaderFunctionGLES::Cast(func.get());
   const std::shared_ptr<const fml::Mapping> source =
@@ -63,14 +64,15 @@ TEST(EmbedderSurfaceGLImpellerTest, GLES2ContextDoesNotHaveGLES3Shaders) {
   const auto surface = EmbedderSurfaceGLImpeller(
       gl_dispatch_table, /* fbo_reset_after_present */ false,
       /* fbo_zero_is_no_target */ false,
-      /* external_view_embedder */ nullptr);
+      /* external_view_embedder */ nullptr,
+      /* io_task_runner */ nullptr);
 
   const std::shared_ptr<impeller::Context> context =
       surface.CreateImpellerContext();
   const std::shared_ptr<impeller::ShaderLibrary> shaders =
       context->GetShaderLibrary();
   const std::shared_ptr<const impeller::ShaderFunction> func =
-      shaders->GetFunction("imp_line_fragment_main",
+      shaders->GetFunction("imp_uber_sdf_fragment_main",
                            impeller::ShaderStage::kFragment);
   const auto gles_func = impeller::ShaderFunctionGLES::Cast(func.get());
   const std::shared_ptr<const fml::Mapping> source =
@@ -92,10 +94,11 @@ TEST(EmbedderSurfaceGLImpellerTest, ReleasesResourceContextThroughEmbedder) {
     clear_count++;
     return true;
   };
-  auto surface = EmbedderSurfaceGLImpeller(
-      gl_dispatch_table, /* fbo_reset_after_present */ false,
-      /* fbo_zero_is_no_target */ false,
-      /* external_view_embedder */ nullptr);
+  auto surface = EmbedderSurfaceGLImpeller(gl_dispatch_table,
+                                           /* fbo_reset_after_present */ false,
+                                           /* fbo_zero_is_no_target */ false,
+                                           /* external_view_embedder */ nullptr,
+                                           /* io_task_runner */ nullptr);
   const EmbedderSurface& embedder_surface = surface;
   std::weak_ptr<impeller::Context> context =
       embedder_surface.CreateImpellerContext();
@@ -121,10 +124,11 @@ TEST(EmbedderSurfaceGLImpellerTest,
     buffer_damage = info.buffer_damage;
     return true;
   };
-  auto surface = EmbedderSurfaceGLImpeller(
-      gl_dispatch_table, /* fbo_reset_after_present */ false,
-      /* fbo_zero_is_no_target */ false,
-      /* external_view_embedder */ nullptr);
+  auto surface = EmbedderSurfaceGLImpeller(gl_dispatch_table,
+                                           /* fbo_reset_after_present */ false,
+                                           /* fbo_zero_is_no_target */ false,
+                                           /* external_view_embedder */ nullptr,
+                                           /* io_task_runner */ nullptr);
 
   const DlISize frame_size = DlISize(64, 32);
   const DlRegion expected_frame_damage(DlIRect::MakeLTRB(4, 5, 20, 16));
@@ -150,10 +154,11 @@ TEST(EmbedderSurfaceGLImpellerTest,
   gl_dispatch_table.gl_surface_transformation_callback = [expected] {
     return expected;
   };
-  auto surface = EmbedderSurfaceGLImpeller(
-      gl_dispatch_table, /* fbo_reset_after_present */ false,
-      /* fbo_zero_is_no_target */ false,
-      /* external_view_embedder */ nullptr);
+  auto surface = EmbedderSurfaceGLImpeller(gl_dispatch_table,
+                                           /* fbo_reset_after_present */ false,
+                                           /* fbo_zero_is_no_target */ false,
+                                           /* external_view_embedder */ nullptr,
+                                           /* io_task_runner */ nullptr);
 
   DisplayListBuilder canvas(DlRect::MakeWH(64.0, 32.0));
   GPUSurfaceGLImpeller::ConfigureRootCanvas(&canvas, &surface);

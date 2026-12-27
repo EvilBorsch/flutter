@@ -84,7 +84,8 @@ class MockExternalViewEmbedder : public ExternalViewEmbedder {
               PrepareDenialRenderTarget,
               (int64_t,
                GrDirectContext*,
-               const std::shared_ptr<impeller::AiksContext>&),
+               const std::shared_ptr<impeller::AiksContext>&,
+               const std::shared_ptr<TextureRegistry>&),
               (override));
   MOCK_METHOD(void, CancelFrame, (), (override));
   MOCK_METHOD(
@@ -128,11 +129,13 @@ class ImmediateVsyncWaiter : public VsyncWaiter {
   explicit ImmediateVsyncWaiter(const TaskRunners& runners)
       : VsyncWaiter(runners) {}
 
- private:
-  void AwaitVSync() override {
+  void FireNow() {
     const auto now = fml::TimePoint::Now();
-    FireCallback(now, now + fml::TimeDelta::FromMilliseconds(16), false);
+    FireCallback(now, now + fml::TimeDelta::FromMilliseconds(16));
   }
+
+ private:
+  void AwaitVSync() override { FireNow(); }
 };
 
 class EmptyAnimatorDelegate : public Animator::Delegate {
@@ -192,7 +195,8 @@ TEST(RasterizerTest, DenialRejectedFramesRecoverWithoutAnotherFrameworkScene) {
   ON_CALL(*embedder, PrepareDenialRenderTarget)
       .WillByDefault(
           [&](int64_t, GrDirectContext*,
-              const std::shared_ptr<impeller::AiksContext>&)
+              const std::shared_ptr<impeller::AiksContext>&,
+              const std::shared_ptr<TextureRegistry>&)
               -> std::optional<ExternalViewEmbedder::PreparedRenderTarget> {
             if (++attempts % 2 == 1) {
               return std::nullopt;
@@ -260,9 +264,8 @@ TEST(RasterizerTest, DenialRejectedFramesRecoverWithoutAnotherFrameworkScene) {
 }
 
 TEST(AnimatorTest, DenialNoRasterVsyncCompletesItsReservation) {
-  for (bool secondary_only : {false, true}) {
-    SCOPED_TRACE(secondary_only ? "secondary-only vsync"
-                                : "empty framework frame");
+  for (bool unmatched_vsync : {false, true}) {
+    SCOPED_TRACE(unmatched_vsync ? "unmatched vsync" : "empty framework frame");
     ThreadHost threads("denial.empty.",
                        ThreadHost::Type::kPlatform | ThreadHost::Type::kRaster |
                            ThreadHost::Type::kIo | ThreadHost::Type::kUi);
@@ -275,7 +278,7 @@ TEST(AnimatorTest, DenialNoRasterVsyncCompletesItsReservation) {
     fml::AutoResetWaitableEvent destroyed;
     std::unique_ptr<Animator> animator;
     EXPECT_CALL(delegate, OnAnimatorDraw).Times(0);
-    if (secondary_only) {
+    if (unmatched_vsync) {
       EXPECT_CALL(delegate, OnAnimatorBeginFrame).Times(0);
     } else {
       EXPECT_CALL(delegate, OnAnimatorBeginFrame).WillOnce([&] {
@@ -283,14 +286,10 @@ TEST(AnimatorTest, DenialNoRasterVsyncCompletesItsReservation) {
       });
     }
     runners.GetUITaskRunner()->PostTask([&] {
-      animator = std::make_unique<Animator>(
-          delegate, runners, std::make_unique<ImmediateVsyncWaiter>(runners));
-      // Secondary callbacks can request an embedder vsync without requesting
-      // an Animator frame. Native admission then delivers a reservation too.
-      if (secondary_only) {
-        animator->ScheduleSecondaryVsyncCallback(
-            1, [&] { EXPECT_FALSE(completed.IsSignaledForTest()); });
-      }
+      auto waiter = std::make_unique<ImmediateVsyncWaiter>(runners);
+      auto* waiter_ptr = waiter.get();
+      animator =
+          std::make_unique<Animator>(delegate, runners, std::move(waiter));
       auto transaction = std::make_shared<DenialRenderTransaction>();
       transaction->render_view_ids = {-2, -3};
       transaction->on_begin = [] {
@@ -298,7 +297,9 @@ TEST(AnimatorTest, DenialNoRasterVsyncCompletesItsReservation) {
       };
       transaction->on_complete = [&] { completed.Signal(); };
       animator->SetDenialRenderTransaction(std::move(transaction));
-      if (!secondary_only) {
+      if (unmatched_vsync) {
+        waiter_ptr->FireNow();
+      } else {
         animator->RequestFrame();
       }
     });

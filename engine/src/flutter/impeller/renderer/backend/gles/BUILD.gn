@@ -11,17 +11,26 @@ config("gles_config") {
   include_dirs = [ "//flutter/third_party/angle/include" ]
 }
 
+impeller_component("mock_gles") {
+  testonly = true
+  sources = [
+    "test/mock_gles.cc",
+    "test/mock_gles.h",
+  ]
+  public_deps = [
+    ":gles",
+    "//flutter/testing:testing_lib",
+  ]
+}
+
 # Mock GL only: no playground, display server, or pixel readback.
 impeller_component("gles_render_pass_unittests") {
   target_type = "executable"
   testonly = true
-  sources = [
-    "render_pass_gles_unittests.cc",
-    "test/mock_gles.cc",
-    "test/mock_gles.h",
-  ]
+  sources = [ "render_pass_gles_unittests.cc" ]
   deps = [
     ":gles",
+    ":mock_gles",
     "//flutter/impeller/entity",
     "//flutter/testing:testing_lib",
     "//flutter/third_party/googletest:gmock",
@@ -33,13 +42,10 @@ impeller_component("gles_render_pass_unittests") {
 impeller_component("gles_reactor_unittests") {
   target_type = "executable"
   testonly = true
-  sources = [
-    "test/mock_gles.cc",
-    "test/mock_gles.h",
-    "test/reactor_unittests.cc",
-  ]
+  sources = [ "test/reactor_unittests.cc" ]
   deps = [
     ":gles",
+    ":mock_gles",
     "//flutter/testing:testing_lib",
     "//flutter/third_party/googletest:gmock",
     "//flutter/third_party/googletest:gtest_main",
@@ -58,9 +64,8 @@ impeller_component("gles_unittests") {
     "test/capabilities_unittests.cc",
     "test/formats_gles_unittests.cc",
     "test/gpu_tracer_gles_unittests.cc",
-    "test/mock_gles.cc",
-    "test/mock_gles.h",
     "test/mock_gles_unittests.cc",
+    "test/pipeline_compile_queue_gles_unittests.cc",
     "test/pipeline_library_gles_unittests.cc",
     "test/proc_table_gles_unittests.cc",
     "test/reactor_unittests.cc",
@@ -71,6 +76,8 @@ impeller_component("gles_unittests") {
   ]
   deps = [
     ":gles",
+    ":mock_gles",
+    "//flutter/fml",
     "//flutter/impeller/entity",
     "//flutter/impeller/playground:playground_test",
     "//flutter/testing:testing_lib",
@@ -109,6 +116,8 @@ impeller_component("gles") {
     "gpu_tracer_gles.h",
     "handle_gles.cc",
     "handle_gles.h",
+    "pipeline_compile_queue_gles.cc",
+    "pipeline_compile_queue_gles.h",
     "pipeline_gles.cc",
     "pipeline_gles.h",
     "pipeline_library_gles.cc",
@@ -151,5 +160,8 @@ impeller_component("gles") {
     "../../../shader_archive",
     "//flutter/fml",
     "//third_party/abseil-cpp/absl/container:flat_hash_map",
+    "//third_party/abseil-cpp/absl/container:linked_hash_map",
+    "//third_party/abseil-cpp/absl/status",
+    "//third_party/abseil-cpp/absl/status:statusor",
   ]
 }

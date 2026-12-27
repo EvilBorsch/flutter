@@ -439,8 +439,8 @@ TEST(WindowSurfaceLayerTest,
   EXPECT_EQ(embedder.cuts, (std::vector{Kind::kTexture}));
   ASSERT_EQ(embedder.mutators.size(), 1u);
   bool saw_opacity = false;
-  for (auto it = embedder.mutators[0].Begin();
-       it != embedder.mutators[0].End(); ++it) {
+  for (auto it = embedder.mutators[0].Begin(); it != embedder.mutators[0].End();
+       ++it) {
     if ((*it)->GetType() == MutatorType::kOpacity && (*it)->GetAlpha() == 128) {
       saw_opacity = true;
     }

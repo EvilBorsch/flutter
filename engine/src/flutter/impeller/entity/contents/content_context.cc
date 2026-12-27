@@ -17,6 +17,7 @@
 #include "impeller/entity/contents/filters/blur_workspace.h"
 #include "impeller/entity/contents/framebuffer_blend_contents.h"
 #include "impeller/entity/contents/glass_material_sheet.h"
+#include "impeller/entity/contents/pipeline_variant_recording.h"
 #include "impeller/entity/contents/pipelines.h"
 #include "impeller/entity/contents/text_shadow_cache.h"
 #include "impeller/entity/entity.h"
@@ -49,6 +50,7 @@ class GenericVariants {
         return;
       }
     }
+    IMPELLER_RECORD_PIPELINE_VARIANT(options, pipeline.get());
     pipelines_.push_back(std::make_pair(p_key, std::move(pipeline)));
   }
 
@@ -168,8 +170,7 @@ template <class RenderPipelineHandleT>
 RenderPipelineHandleT* CreateIfNeeded(
     const ContentContext* context,
     Variants<RenderPipelineHandleT>& container,
-    ContentContextOptions opts,
-    PipelineCompileQueue* compile_queue) {
+    ContentContextOptions opts) {
   if (!context->IsValid()) {
     return nullptr;
   }
@@ -177,6 +178,8 @@ RenderPipelineHandleT* CreateIfNeeded(
   if (RenderPipelineHandleT* found = container.Get(opts)) {
     return found;
   }
+
+  IMPELLER_PIPELINE_VARIANT_LAZY_SCOPE(context);
 
   RenderPipelineHandleT* default_handle =
       container.GetDefault(*context->GetContext());
@@ -188,7 +191,7 @@ RenderPipelineHandleT* CreateIfNeeded(
   FML_CHECK(default_handle != nullptr);
 
   const std::shared_ptr<Pipeline<PipelineDescriptor>>& pipeline =
-      default_handle->WaitAndGet(compile_queue);
+      default_handle->WaitAndGet();
   if (!pipeline) {
     return nullptr;
   }
@@ -209,14 +212,11 @@ template <class TypedPipeline>
 PipelineRef GetPipeline(const ContentContext* context,
                         Variants<TypedPipeline>& container,
                         ContentContextOptions opts) {
-  auto compile_queue =
-      context->GetContext()->GetPipelineLibrary()->GetPipelineCompileQueue();
-  TypedPipeline* pipeline =
-      CreateIfNeeded(context, container, opts, compile_queue);
+  TypedPipeline* pipeline = CreateIfNeeded(context, container, opts);
   if (!pipeline) {
     return raw_ptr<Pipeline<PipelineDescriptor>>();
   }
-  return raw_ptr(pipeline->WaitAndGet(compile_queue));
+  return raw_ptr(pipeline->WaitAndGet());
 }
 
 }  // namespace
@@ -273,7 +273,6 @@ struct ContentContext::Pipelines {
   Variants<GaussianBlurPipeline> gaussian_blur;
   Variants<GlassPipeline> glass;
   Variants<GlyphAtlasPipeline> glyph_atlas;
-  Variants<LinePipeline> line;
   Variants<LinearGradientFillPipeline> linear_gradient_fill;
   Variants<LinearGradientSSBOFillPipeline> linear_gradient_ssbo_fill;
   Variants<LinearGradientUniformFillPipeline> linear_gradient_uniform_fill;
@@ -313,6 +312,7 @@ struct ContentContext::Pipelines {
   Variants<VerticesUber1Shader> vertices_uber_1_;
   Variants<VerticesUber2Shader> vertices_uber_2_;
   Variants<UberSDFPipeline> uber_sdf;
+  Variants<UberSDFSSBOPipeline> uber_sdf_ssbo;
   Variants<ComplexRSEPipeline> complex_rse;
   Variants<YUVToRGBFilterPipeline> yuv_to_rgb_filter;
 
@@ -572,20 +572,30 @@ ContentContext::ContentContext(
       pipelines_(new Pipelines()),
       tessellator_(std::make_shared<Tessellator>(
           context_->GetCapabilities()->Supports32BitPrimitiveIndices())),
-      render_target_cache_(render_target_allocator == nullptr
-                               ? std::make_shared<RenderTargetCache>(
-                                     context_->GetResourceAllocator())
-                               : std::move(render_target_allocator)),
+      render_target_cache_(
+          render_target_allocator == nullptr
+              ? std::make_shared<RenderTargetCache>(
+                    context_->GetResourceAllocator(),
+                    /*keep_alive_frame_count=*/4,
+                    /*retain_non_memoryless_vulkan=*/
+                    context_->GetBackendType() ==
+                            Context::BackendType::kVulkan &&
+                        !context_->GetCapabilities()
+                             ->SupportsDeviceTransientTextures())
+              : std::move(render_target_allocator)),
       data_host_buffer_(HostBuffer::Create(
           context_->GetResourceAllocator(),
           context_->GetIdleWaiter(),
-          context_->GetCapabilities()->GetMinimumUniformAlignment())),
+          context_->GetCapabilities()->GetMinimumUniformAlignment(),
+          context_->GetSubmissionTracker())),
       text_shadow_cache_(std::make_unique<TextShadowCache>()),
       glass_material_sheet_(std::make_unique<GlassMaterialSheet>()),
       blur_workspace_(std::make_unique<BlurWorkspace>()) {
   if (!context_ || !context_->IsValid()) {
     return;
   }
+
+  IMPELLER_PIPELINE_VARIANT_WARMING_SCOPE(this);
 
   // On most backends, indexes and other data can be allocated into the same
   // buffers. However, some backends (namely WebGL) require indexes used in
@@ -595,7 +605,8 @@ ContentContext::ContentContext(
       context_->GetCapabilities()->NeedsPartitionedHostBuffer()
           ? HostBuffer::Create(
                 context_->GetResourceAllocator(), context_->GetIdleWaiter(),
-                context_->GetCapabilities()->GetMinimumUniformAlignment())
+                context_->GetCapabilities()->GetMinimumUniformAlignment(),
+                context_->GetSubmissionTracker())
           : data_host_buffer_;
   {
     TextureDescriptor desc;
@@ -650,11 +661,13 @@ ContentContext::ContentContext(
     pipelines_->solid_fill.CreateDefault(*context_, options);
     pipelines_->texture.CreateDefault(*context_, options);
     pipelines_->fast_gradient.CreateDefault(*context_, options);
-    pipelines_->line.CreateDefault(*context_, options);
     pipelines_->circle.CreateDefault(*context_, options);
-    if (context_->GetFlags().use_sdfs ||
-        context_->GetFlags().antialiased_lines) {
-      pipelines_->uber_sdf.CreateDefault(*context_, options);
+    if (context_->GetFlags().use_sdfs) {
+      if (context_->GetCapabilities()->SupportsSSBO()) {
+        pipelines_->uber_sdf_ssbo.CreateDefault(*context_, options);
+      } else {
+        pipelines_->uber_sdf.CreateDefault(*context_, options);
+      }
       pipelines_->complex_rse.CreateDefault(*context_, options);
     }
 
@@ -909,7 +922,9 @@ ContentContext::ContentContext(
   InitializeCommonlyUsedShadersIfNeeded();
 }
 
-ContentContext::~ContentContext() = default;
+ContentContext::~ContentContext() {
+  IMPELLER_REPORT_PIPELINE_VARIANTS(this, context_);
+}
 
 bool ContentContext::IsValid() const {
   return is_valid_;
@@ -1467,6 +1482,11 @@ PipelineRef ContentContext::GetUberSDFPipeline(
   return GetPipeline(this, pipelines_->uber_sdf, opts);
 }
 
+PipelineRef ContentContext::GetUberSDFSSBOPipeline(
+    ContentContextOptions opts) const {
+  return GetPipeline(this, pipelines_->uber_sdf_ssbo, opts);
+}
+
 PipelineRef ContentContext::GetComplexRSEPipeline(
     ContentContextOptions opts) const {
   return GetPipeline(this, pipelines_->complex_rse, opts);
@@ -1797,10 +1817,6 @@ PipelineRef ContentContext::GetCirclePipeline(
   return GetPipeline(this, pipelines_->circle, opts);
 }
 
-PipelineRef ContentContext::GetLinePipeline(ContentContextOptions opts) const {
-  return GetPipeline(this, pipelines_->line, opts);
-}
-
 #ifdef IMPELLER_ENABLE_OPENGLES
 
 #if !defined(FML_OS_EMSCRIPTEN)
@@ -1882,6 +1898,12 @@ void ContentContext::RemoveCachedTexture(const flutter::DlImage* image) const {
 
 void ContentContext::ClearCachedTextures() const {
   texture_cache_.clear();
+}
+
+void ContentContext::ClearRenderTargetCache() const {
+  if (render_target_cache_) {
+    render_target_cache_->Clear();
+  }
 }
 
 }  // namespace impeller

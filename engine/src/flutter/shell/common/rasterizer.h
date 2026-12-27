@@ -345,6 +345,12 @@ class Rasterizer final : public SnapshotDelegate,
   void NotifyLowMemoryWarning() const;
 
   //----------------------------------------------------------------------------
+  /// @brief      Clears any cached render targets and textures associated with
+  ///             the current surface.
+  ///
+  void ClearRenderTargetCache() const;
+
+  //----------------------------------------------------------------------------
   /// @brief      Releases the offscreen targets Impeller keeps from the last
   ///             frame for the next one to reuse. For an application that
   ///             has become hidden: its next frame may be a long time away.

@@ -47,16 +47,26 @@ ContentContext& AiksContext::GetContentContext() const {
   return *content_context_;
 }
 
+void AiksContext::ClearRenderTargetCache() const {
+  if (content_context_) {
+    content_context_->ClearRenderTargetCache();
+  }
+}
+
+void AiksContext::ClearCachedTextures() const {
+  if (content_context_) {
+    content_context_->ClearCachedTextures();
+  }
+}
+
 StaticPictureCache& AiksContext::GetStaticPictureCache() const {
   return *static_picture_cache_;
 }
 
-AiksContext::SnapshotAttachments& AiksContext::GetSnapshotAttachments() {
-  return snapshot_attachments_;
-}
-
 void AiksContext::ReleaseSnapshotAttachments() {
-  snapshot_attachments_ = {};
+  if (content_context_) {
+    content_context_->ReleaseSnapshotAttachments();
+  }
 }
 
 }  // namespace impeller

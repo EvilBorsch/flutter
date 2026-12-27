@@ -13,10 +13,10 @@
 #include "impeller/base/thread.h"
 #include "impeller/renderer/backend/vulkan/compute_pipeline_vk.h"
 #include "impeller/renderer/backend/vulkan/pipeline_cache_vk.h"
+#include "impeller/renderer/backend/vulkan/pipeline_compile_queue_vulkan.h"
 #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
 #include "impeller/renderer/backend/vulkan/vk.h"
 #include "impeller/renderer/pipeline.h"
-#include "impeller/renderer/pipeline_compile_queue.h"
 #include "impeller/renderer/pipeline_library.h"
 
 namespace impeller {
@@ -31,6 +31,8 @@ class PipelineLibraryVK final
   ~PipelineLibraryVK() override;
 
   void DidAcquireSurfaceFrame();
+
+  void PersistPipelineCacheToDiskSynchronously();
 
   const std::shared_ptr<PipelineCacheVK>& GetPSOCache() const;
 
@@ -48,14 +50,15 @@ class PipelineLibraryVK final
   std::atomic_size_t frames_acquired_ = 0u;
   PipelineKey pipeline_key_ IPLR_GUARDED_BY(pipelines_mutex_) = 1;
   bool is_valid_ = false;
-  bool cache_dirty_ = false;
-  std::shared_ptr<PipelineCompileQueue> compile_queue_;
+  std::atomic<bool> cache_dirty_{false};
+  std::shared_ptr<PipelineCompileQueueVulkan> compile_queue_;
 
   PipelineLibraryVK(
       const std::shared_ptr<DeviceHolderVK>& device_holder,
       std::shared_ptr<const Capabilities> caps,
       fml::UniqueFD cache_directory,
-      std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner);
+      std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner,
+      bool cache_read_only = false);
 
   // |PipelineLibrary|
   bool IsValid() const override;
@@ -79,7 +82,7 @@ class PipelineLibraryVK final
       std::shared_ptr<const ShaderFunction> function) override;
 
   // |PipelineLibrary|
-  PipelineCompileQueue* GetPipelineCompileQueue() const override;
+  void PerformEagerly(const PipelineDescriptor& descriptor) override;
 
   std::unique_ptr<ComputePipelineVK> CreateComputePipeline(
       const ComputePipelineDescriptor& desc,

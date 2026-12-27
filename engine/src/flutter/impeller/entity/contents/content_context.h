@@ -203,7 +203,6 @@ class ContentContext {
   PipelineRef GetGaussianBlurPipeline(ContentContextOptions opts) const;
   PipelineRef GetGlassPipeline(ContentContextOptions opts) const;
   PipelineRef GetGlyphAtlasPipeline(ContentContextOptions opts) const;
-  PipelineRef GetLinePipeline(ContentContextOptions opts) const;
   PipelineRef GetLinearGradientFillPipeline(ContentContextOptions opts) const;
   PipelineRef GetLinearGradientSSBOFillPipeline(ContentContextOptions opts) const;
   PipelineRef GetLinearGradientUniformFillPipeline(ContentContextOptions opts) const;
@@ -234,6 +233,7 @@ class ContentContext {
   PipelineRef GetXorBlendPipeline(ContentContextOptions opts) const;
   PipelineRef GetYUVToRGBFilterPipeline(ContentContextOptions opts) const;
   PipelineRef GetUberSDFPipeline(ContentContextOptions opts) const;
+  PipelineRef GetUberSDFSSBOPipeline(ContentContextOptions opts) const;
   PipelineRef GetComplexRSEPipeline(ContentContextOptions opts) const;
 #ifdef IMPELLER_ENABLE_OPENGLES
 #if !defined(FML_OS_EMSCRIPTEN)
@@ -330,6 +330,9 @@ class ContentContext {
   /// @brief Clear all cached textures.
   void ClearCachedTextures() const;
 
+  /// @brief Clear all cached render targets from the render target cache.
+  void ClearRenderTargetCache() const;
+
   /// @brief Retrieve the current host buffer for transient storage of indexes
   ///        used for indexed draws.
   ///
@@ -393,6 +396,19 @@ class ContentContext {
   StaticPictureCache* GetStaticPictureCache() const {
     return static_picture_cache_;
   }
+
+  // Multisample attachments kept between picture snapshots so repeated
+  // snapshots do not reallocate large transient MSAA textures every frame.
+  struct SnapshotAttachments {
+    std::shared_ptr<Texture> color;
+    std::shared_ptr<Texture> depth_stencil;
+  };
+
+  SnapshotAttachments& GetSnapshotAttachments() {
+    return snapshot_attachments_;
+  }
+
+  void ReleaseSnapshotAttachments() { snapshot_attachments_ = {}; }
 
  protected:
   // Visible for testing.
@@ -475,6 +491,7 @@ class ContentContext {
   uint64_t backdrop_snapshot_cache_access_ = 0u;
   std::optional<Rect> frame_repaint_bounds_;
   StaticPictureCache* static_picture_cache_ = nullptr;
+  SnapshotAttachments snapshot_attachments_;
 
   struct BackdropSnapshotObservation {
     int64_t key;

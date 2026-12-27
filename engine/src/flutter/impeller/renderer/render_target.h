@@ -218,6 +218,9 @@ class RenderTargetAllocator {
   ///        This may be used to deallocate any unused textures.
   virtual void End();
 
+  /// @brief Drop all cached render target textures immediately.
+  virtual void Clear() {}
+
   /// @brief Release every target kept for a later frame to reuse.
   ///
   ///        End() keeps what the frame used until the next frame ends. Call

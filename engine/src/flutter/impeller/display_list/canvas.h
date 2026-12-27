@@ -50,6 +50,9 @@ struct BackdropData {
   // multiple backdrops that share an identical filter.
   std::optional<Snapshot> shared_filter_snapshot;
   std::shared_ptr<flutter::DlImageFilter> last_backdrop;
+  // The union of the coverage bounding boxes for all backdrop filters
+  // that share this backdrop_id.
+  Rect coverage_union;
 };
 
 struct PendingBackdropComposite {
@@ -180,6 +183,10 @@ class Canvas {
   void SetBackdropData(std::unordered_map<int64_t, BackdropData> backdrop_data,
                        size_t backdrop_count,
                        BackdropEpochPlan backdrop_epoch_plan = {});
+
+  const std::unordered_map<int64_t, BackdropData>& GetBackdropData() const {
+    return backdrop_data_;
+  }
 
   /// @brief Return the culling bounds of the current render target, or nullopt
   ///        if there is no coverage.
@@ -347,8 +354,8 @@ class Canvas {
 
   /// Returns true if the paint is compatible with SDF rendering.
   ///
-  /// Visible for testing.
-  static bool IsCompatibleWithSDFRendering(const Paint& paint);
+  static bool IsCompatibleWithSDFRendering(const Paint& paint,
+                                           const Matrix& transform = Matrix());
 
  private:
   std::shared_ptr<PendingBackdropComposite>* FindPendingBackdropComposite();

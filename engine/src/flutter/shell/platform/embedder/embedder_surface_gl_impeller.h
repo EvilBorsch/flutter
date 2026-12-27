@@ -16,8 +16,6 @@ namespace impeller {
 class ContextGLES;
 }  // namespace impeller
 
-#include "impeller/base/flags.h"
-
 namespace flutter {
 namespace testing {
 FML_TEST_CLASS(EmbedderSurfaceGLImpellerTest, GLES3ContextHasGLES3Shaders);
@@ -35,6 +33,7 @@ class EmbedderSurfaceGLImpeller final : public EmbedderSurface,
       bool fbo_reset_after_present,
       bool fbo_zero_is_no_target,
       std::shared_ptr<EmbedderExternalViewEmbedder> external_view_embedder,
+      std::shared_ptr<fml::BasicTaskRunner> io_task_runner,
       impeller::Flags impeller_flags = {});
 
   ~EmbedderSurfaceGLImpeller() override;

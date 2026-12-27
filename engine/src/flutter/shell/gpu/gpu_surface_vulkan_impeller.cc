@@ -14,49 +14,36 @@
 #include "impeller/display_list/dl_dispatcher.h"
 #include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
 #include "impeller/renderer/backend/vulkan/context_vk.h"
+#include "impeller/renderer/backend/vulkan/pipeline_library_vk.h"
 #include "impeller/renderer/backend/vulkan/surface_context_vk.h"
 #include "impeller/renderer/backend/vulkan/swapchain/surface_vk.h"
+#include "impeller/renderer/backend/vulkan/texture_wrapper_vk.h"
 #include "impeller/renderer/render_target.h"
 #include "impeller/renderer/surface.h"
 #include "impeller/typographer/backends/skia/typographer_context_skia.h"
 
 namespace flutter {
 
-class WrappedTextureSourceVK : public impeller::TextureSourceVK {
- public:
-  explicit WrappedTextureSourceVK(impeller::vk::Image image,
-                                  impeller::vk::UniqueImageView image_view,
-                                  impeller::TextureDescriptor desc)
-      : TextureSourceVK(desc),
-        image_(image),
-        image_view_(std::move(image_view)) {}
+namespace {
 
-  ~WrappedTextureSourceVK() override = default;
-
- private:
-  impeller::vk::Image GetImage() const override { return image_; }
-
-  impeller::vk::ImageView GetImageView() const override {
-    return image_view_.get();
+void NotifyPipelineLibraryFrameAcquired(
+    const std::shared_ptr<impeller::Context>& impeller_context) {
+  if (!impeller_context) {
+    return;
   }
-
-  impeller::vk::ImageView GetRenderTargetView(
-      uint32_t mip_level,
-      uint32_t array_layer) const override {
-    // Swapchain images are always a single 2D mip and layer.
-    return image_view_.get();
+  if (auto pipeline_library = impeller_context->GetPipelineLibrary()) {
+    impeller::PipelineLibraryVK::Cast(*pipeline_library)
+        .DidAcquireSurfaceFrame();
   }
+}
 
-  bool IsSwapchainImage() const override { return true; }
-
-  impeller::vk::Image image_;
-  impeller::vk::UniqueImageView image_view_;
-};
+}  // namespace
 
 GPUSurfaceVulkanImpeller::GPUSurfaceVulkanImpeller(
     GPUSurfaceVulkanDelegate* delegate,
-    std::shared_ptr<impeller::Context> context)
-    : delegate_(delegate) {
+    std::shared_ptr<impeller::Context> context,
+    bool render_to_surface)
+    : delegate_(delegate), render_to_surface_(render_to_surface) {
   if (!context || !context->IsValid()) {
     return;
   }
@@ -88,34 +75,65 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
     return nullptr;
   }
 
-  if (size.IsEmpty()) {
-    FML_LOG(ERROR) << "Vulkan surface was asked for an empty frame.";
-    return nullptr;
+  // Per-frame upkeep, not part of presenting: release this thread's cached
+  // command and descriptor pools whether or not a frame is acquired below.
+  // Skipping it when the compositor presents would leave the raster thread
+  // holding those pools for the life of the engine.
+  if (impeller_context_) {
+    impeller_context_->DisposeThreadLocalCachedResources();
   }
 
   // Denial: the compositor's backing stores receive every output frame. The
   // root frame only carries the raster pass and its damage to the embedder,
-  // as the OpenGL root surface does with FBO 0.
+  // as the OpenGL root surface does with FBO 0. Must run before the
+  // !render_to_surface_ no-op frame below so DenialBeginFrame/DenialPresent
+  // still run when an external view embedder is installed.
   if (delegate_ != nullptr && delegate_->DenialCarriesFrames()) {
+    if (size.IsEmpty()) {
+      FML_LOG(ERROR) << "Vulkan surface was asked for an empty frame.";
+      return nullptr;
+    }
     if (!delegate_->DenialBeginFrame()) {
       return nullptr;
     }
-    // A swapchain acquisition recycles the thread's command and descriptor
-    // pools; the carrier has none, so it recycles them at its frame boundary.
-    impeller::ContextVK::Cast(*impeller_context_)
-        .DisposeThreadLocalCachedResources();
-    auto submit = [delegate = delegate_,
+    auto submit = [delegate = delegate_, impeller_context = impeller_context_,
                    size](const SurfaceFrame& surface_frame) -> bool {
       const std::optional<DlRegion> full = DlRegion(DlIRect::MakeSize(size));
       const auto& info = surface_frame.submit_info();
-      return delegate->DenialPresent(
+      const bool presented = delegate->DenialPresent(
           info.frame_damage.has_value() ? info.frame_damage : full,
           info.buffer_damage.has_value() ? info.buffer_damage : full);
+      if (presented) {
+        NotifyPipelineLibraryFrameAcquired(impeller_context);
+      }
+      return presented;
     };
     return std::make_unique<SurfaceFrame>(
         nullptr, SurfaceFrame::FramebufferInfo{.supports_readback = true},
         [](const SurfaceFrame&, DlCanvas*) { return true; }, std::move(submit),
         size, nullptr, /*display_list_fallback=*/true);
+  }
+
+  // Nothing to acquire or present when an external view embedder owns
+  // presentation: the compositor presents the layers. Without this the engine
+  // presents an unrendered root image after every composited frame, which on a
+  // scanout ring overwrites the frame just shown -- one good frame, then black.
+  if (!render_to_surface_) {
+    return std::make_unique<SurfaceFrame>(
+        nullptr, SurfaceFrame::FramebufferInfo{.supports_readback = true},
+        [](const SurfaceFrame& surface_frame, DlCanvas* canvas) {
+          return true;
+        },
+        [impeller_context = impeller_context_](const SurfaceFrame&) {
+          NotifyPipelineLibraryFrameAcquired(impeller_context);
+          return true;
+        },
+        size);
+  }
+
+  if (size.IsEmpty()) {
+    FML_LOG(ERROR) << "Vulkan surface was asked for an empty frame.";
+    return nullptr;
   }
 
   if (delegate_ == nullptr) {
@@ -183,11 +201,6 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
       return nullptr;
     }
 
-    impeller::ContextVK& context_vk =
-        impeller::ContextVK::Cast(*impeller_context_);
-
-    context_vk.DisposeThreadLocalCachedResources();
-
     impeller::vk::Image vk_image =
         impeller::vk::Image(reinterpret_cast<VkImage>(flutter_image.image));
 
@@ -199,22 +212,9 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
     desc.compression_type = impeller::CompressionType::kLossless;
     desc.usage = impeller::TextureUsage::kRenderTarget;
 
-    impeller::vk::ImageViewCreateInfo view_info = {};
-    view_info.viewType = impeller::vk::ImageViewType::e2D;
-    view_info.format = ToVKImageFormat(desc.format);
-    view_info.subresourceRange.aspectMask =
-        impeller::vk::ImageAspectFlagBits::eColor;
-    view_info.subresourceRange.baseMipLevel = 0u;
-    view_info.subresourceRange.baseArrayLayer = 0u;
-    view_info.subresourceRange.levelCount = 1;
-    view_info.subresourceRange.layerCount = 1;
-    view_info.image = vk_image;
-
-    auto [result, image_view] =
-        context_vk.GetDevice().createImageViewUnique(view_info);
-    if (result != impeller::vk::Result::eSuccess) {
-      FML_LOG(ERROR) << "Failed to create image view for provided image: "
-                     << impeller::vk::to_string(result);
+    auto wrapped_onscreen =
+        impeller::WrapTextureSourceVK(impeller_context_, desc, vk_image);
+    if (!wrapped_onscreen) {
       return nullptr;
     }
 
@@ -226,8 +226,6 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
       transients_size_ = frame_size;
     }
 
-    auto wrapped_onscreen = std::make_shared<WrappedTextureSourceVK>(
-        vk_image, std::move(image_view), desc);
     auto surface = impeller::SurfaceVK::WrapSwapchainImage(
         transients_, wrapped_onscreen, [&]() -> bool { return true; });
     impeller::RenderTarget render_target = surface->GetRenderTarget();
@@ -264,12 +262,10 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
       TRACE_EVENT0("flutter", "GPUSurfaceVulkan::PresentImage");
 
       {
-        const auto& context = impeller::ContextVK::Cast(*impeller_context);
-
         //----------------------------------------------------------------------------
         /// Transition the image to color-attachment-optimal.
         ///
-        auto cmd_buffer = context.CreateCommandBuffer();
+        auto cmd_buffer = impeller_context->CreateCommandBuffer();
 
         auto vk_final_cmd_buffer =
             impeller::CommandBufferVK::Cast(*cmd_buffer).GetCommandBuffer();
@@ -290,13 +286,18 @@ std::unique_ptr<SurfaceFrame> GPUSurfaceVulkanImpeller::AcquireFrame(
             return false;
           }
         }
-        if (!context.GetCommandQueue()->Submit({cmd_buffer}).ok()) {
+        if (!impeller_context->GetCommandQueue()->Submit({cmd_buffer}).ok()) {
           return false;
         }
       }
 
-      return delegate->PresentImage(reinterpret_cast<VkImage>(image.image),
-                                    static_cast<VkFormat>(image.format));
+      const bool presented =
+          delegate->PresentImage(reinterpret_cast<VkImage>(image.image),
+                                 static_cast<VkFormat>(image.format));
+      if (presented) {
+        NotifyPipelineLibraryFrameAcquired(impeller_context);
+      }
+      return presented;
     };
 
     SurfaceFrame::FramebufferInfo framebuffer_info{.supports_readback = true};

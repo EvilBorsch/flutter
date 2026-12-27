@@ -589,6 +589,7 @@ InferOpenGLPlatformViewCreationCallback(
               std::make_unique<flutter::EmbedderSurfaceGLImpeller>(
                   gl_dispatch_table, fbo_reset_after_present,
                   fbo_zero_is_no_target, view_embedder,
+                  shell.GetShutdownSafeIOTaskRunner(),
                   impeller_flags),      // embedder_surface
               platform_dispatch_table,  // embedder platform dispatch table
               view_embedder             // external view embedder
@@ -673,7 +674,7 @@ InferMetalPlatformViewCreationCallback(
           metal_dispatch_table = {
               .present = metal_present,
               .get_texture = metal_get_texture,
-          };
+      };
       impeller::Flags impeller_flags;
       impeller_flags.use_sdfs = shell.GetSettings().impeller_use_sdfs;
       embedder_surface =
@@ -688,7 +689,7 @@ InferMetalPlatformViewCreationCallback(
           metal_dispatch_table = {
               .present = metal_present,
               .get_texture = metal_get_texture,
-          };
+      };
       embedder_surface = std::make_unique<flutter::EmbedderSurfaceMetalSkia>(
           const_cast<flutter::GPUMTLDeviceHandle>(config->metal.device),
           const_cast<flutter::GPUMTLCommandQueueHandle>(
@@ -722,7 +723,9 @@ InferVulkanPlatformViewCreationCallback(
     std::unique_ptr<flutter::EmbedderExternalViewEmbedder>
         external_view_embedder,
     bool enable_impeller,
-    impeller::Flags impeller_flags) {
+    impeller::Flags impeller_flags,
+    const std::string& persistent_cache_path,
+    bool is_persistent_cache_read_only) {
   if (config->type != kVulkan) {
     return nullptr;
   }
@@ -822,7 +825,7 @@ InferVulkanPlatformViewCreationCallback(
             .present_image = vulkan_present_image_callback,
             .denial_begin_frame = denial_begin_frame,
             .denial_present = denial_present,
-        };
+    };
 
     std::unique_ptr<flutter::EmbedderSurfaceVulkanImpeller> embedder_surface =
         std::make_unique<flutter::EmbedderSurfaceVulkanImpeller>(
@@ -835,7 +838,8 @@ InferVulkanPlatformViewCreationCallback(
             static_cast<VkDevice>(config->vulkan.device),
             config->vulkan.queue_family_index,
             static_cast<VkQueue>(config->vulkan.queue), vulkan_dispatch_table,
-            view_embedder, impeller_flags);
+            view_embedder, impeller_flags, persistent_cache_path,
+            is_persistent_cache_read_only);
 
     return fml::MakeCopyable(
         [embedder_surface = std::move(embedder_surface),
@@ -859,7 +863,7 @@ InferVulkanPlatformViewCreationCallback(
                 reinterpret_cast<PFN_vkGetInstanceProcAddr>(proc_addr),
             .get_next_image = vulkan_get_next_image,
             .present_image = vulkan_present_image_callback,
-        };
+    };
 
     std::unique_ptr<flutter::EmbedderSurfaceVulkan> embedder_surface =
         std::make_unique<flutter::EmbedderSurfaceVulkan>(
@@ -953,7 +957,7 @@ InferSoftwarePlatformViewCreationCallback(
   flutter::EmbedderSurfaceSoftware::SoftwareDispatchTable
       software_dispatch_table = {
           software_present_backing_store,  // required
-      };
+  };
 
   return fml::MakeCopyable(
       [software_dispatch_table, platform_dispatch_table,
@@ -979,7 +983,9 @@ InferPlatformViewCreationCallback(
         external_view_embedder,
     bool enable_impeller,
     impeller::Flags impeller_flags,
-    bool fbo_zero_is_no_target) {
+    bool fbo_zero_is_no_target,
+    const std::string& persistent_cache_path,
+    bool is_persistent_cache_read_only) {
   if (config == nullptr) {
     return nullptr;
   }
@@ -1001,7 +1007,8 @@ InferPlatformViewCreationCallback(
     case kVulkan:
       return InferVulkanPlatformViewCreationCallback(
           config, user_data, platform_dispatch_table,
-          std::move(external_view_embedder), enable_impeller, impeller_flags);
+          std::move(external_view_embedder), enable_impeller, impeller_flags,
+          persistent_cache_path, is_persistent_cache_read_only);
     default:
       return nullptr;
   }
@@ -2360,17 +2367,21 @@ FlutterEngineResult FlutterEngineInitialize(size_t version,
     icu_data_path = SAFE_ACCESS(args, icu_data_path, nullptr);
   }
 
-#if !SLIMPELLER
+  std::string persistent_cache_path;
   if (SAFE_ACCESS(args, persistent_cache_path, nullptr) != nullptr) {
-    std::string persistent_cache_path =
-        SAFE_ACCESS(args, persistent_cache_path, nullptr);
+    persistent_cache_path = SAFE_ACCESS(args, persistent_cache_path, nullptr);
+#if !SLIMPELLER
     flutter::PersistentCache::SetCacheDirectoryPath(persistent_cache_path);
+#endif  // !SLIMPELLER
   }
 
-  if (SAFE_ACCESS(args, is_persistent_cache_read_only, false)) {
+  const bool is_persistent_cache_read_only =
+      SAFE_ACCESS(args, is_persistent_cache_read_only, false);
+#if !SLIMPELLER
+  if (is_persistent_cache_read_only) {
     flutter::PersistentCache::gIsReadOnly = true;
   }
-#endif  //  !SLIMPELLER
+#endif  // !SLIMPELLER
 
   fml::CommandLine command_line;
   if (SAFE_ACCESS(args, command_line_argc, 0) != 0 &&
@@ -2609,18 +2620,20 @@ FlutterEngineResult FlutterEngineInitialize(size_t version,
           on_pre_engine_restart_callback,             //
           channel_update_callback,                    //
           view_focus_change_request_callback,         //
-      };
+  };
 
   impeller::Flags impeller_flags;
   impeller_flags.use_sdfs = settings.impeller_use_sdfs;
-  impeller_flags.antialiased_lines = settings.impeller_antialiased_lines;
+  impeller_flags.top_left_default_framebuffer_origin =
+      settings.impeller_top_left_default_framebuffer_origin;
   impeller_flags.float_color = settings.denial_float_color;
 
   auto on_create_platform_view = InferPlatformViewCreationCallback(
       config, user_data, platform_dispatch_table,
       std::move(external_view_embedder_result.value()),
       settings.enable_impeller, impeller_flags,
-      settings.denial_gl_fbo_zero_is_no_target);
+      settings.denial_gl_fbo_zero_is_no_target, persistent_cache_path,
+      is_persistent_cache_read_only);
 
   if (!on_create_platform_view) {
     return LOG_EMBEDDER_ERROR(
@@ -2683,12 +2696,33 @@ FlutterEngineResult FlutterEngineInitialize(size_t version,
     }
   }
 #endif
-  const FlutterVulkanRendererConfig* denial_vulkan_config = &config->vulkan;
-  if (config->type == kVulkan &&
-      SAFE_ACCESS(denial_vulkan_config, denial_present_callback, nullptr) !=
-          nullptr) {
-    external_texture_resolver->EnableDenialComposerTextures();
+#ifdef SHELL_ENABLE_VULKAN
+  if (config->type == kVulkan) {
+    const FlutterVulkanRendererConfig* vulkan_config = &config->vulkan;
+    if (auto callback = SAFE_ACCESS(vulkan_config,
+                                    external_texture_frame_callback, nullptr)) {
+      auto external_texture_vulkan_callback =
+          [frame_callback = callback, user_data](
+              int64_t texture_identifier, size_t width,
+              size_t height) -> std::unique_ptr<FlutterVulkanExternalTexture> {
+        std::unique_ptr<FlutterVulkanExternalTexture> texture =
+            std::make_unique<FlutterVulkanExternalTexture>();
+        texture->struct_size = sizeof(FlutterVulkanExternalTexture);
+        if (!frame_callback(user_data, texture_identifier, width, height,
+                            texture.get())) {
+          return nullptr;
+        }
+        return texture;
+      };
+      external_texture_resolver = std::make_unique<ExternalTextureResolver>(
+          external_texture_vulkan_callback);
+    }
+    if (SAFE_ACCESS(vulkan_config, denial_present_callback, nullptr) !=
+        nullptr) {
+      external_texture_resolver->EnableDenialComposerTextures();
+    }
   }
+#endif
   auto custom_task_runners = SAFE_ACCESS(args, custom_task_runners, nullptr);
   auto thread_config_callback = [&custom_task_runners](
                                     const fml::Thread::ThreadConfig& config) {
